@@ -168,16 +168,36 @@ export default class MenuScene extends Phaser.Scene {
   /**
    * Returns the browser's persistent session ID, creating one if it doesn't exist.
    *
-   * Format: `sess_<timestamp>_<6-char random>` — collision probability is negligible
-   * for a game with a small simultaneous player count.
+   * Uses `crypto.randomUUID()` (available in all modern browsers, no import needed)
+   * which guarantees 122 bits of entropy — far stronger than the old
+   * `Date.now() + Math.random()` approach which had real collision risk at scale.
    *
-   * @returns {string} Session ID.
+   * Also prunes stale sessions older than 30 days to prevent localStorage bloat
+   * in browsers that revisit the game repeatedly over a long period.
+   *
+   * @returns {string} Session UUID.
    */
   _getSessionId() {
-    let id = localStorage.getItem('bullzully_session');
+    const SESSION_KEY = 'bullzully_session';
+    const CREATED_KEY = 'bullzully_session_created';
+    const MAX_AGE_MS  = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+    // Prune if the stored session is older than 30 days.
+    const createdAt = parseInt(localStorage.getItem(CREATED_KEY) || '0', 10);
+    if (createdAt && (Date.now() - createdAt) > MAX_AGE_MS) {
+      localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(CREATED_KEY);
+    }
+
+    let id = localStorage.getItem(SESSION_KEY);
     if (!id) {
-      id = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-      localStorage.setItem('bullzully_session', id);
+      // crypto.randomUUID() is supported in Chrome 92+, Firefox 95+, Safari 15.4+.
+      // Falls back gracefully to the timestamp approach on very old browsers.
+      id = (typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(SESSION_KEY, id);
+      localStorage.setItem(CREATED_KEY, String(Date.now()));
     }
     return id;
   }

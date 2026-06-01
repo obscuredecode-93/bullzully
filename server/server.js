@@ -14,9 +14,10 @@
  */
 
 require('dotenv').config();
-const express = require('express');
-const mongoose = require('mongoose');
-const cors = require('cors');
+const express   = require('express');
+const mongoose  = require('mongoose');
+const cors      = require('cors');
+const rateLimit = require('express-rate-limit');
 
 const app = express();
 
@@ -25,13 +26,40 @@ const app = express();
 // =============================================================
 
 /**
- * Allow requests from the configured client origin.
- * Set CLIENT_URL in production (e.g., your Vercel frontend URL).
- * Falls back to '*' so the server still works without the env var configured.
+ * CORS — restrict to the known client origin in production.
+ * Fail loudly at startup if CLIENT_URL is missing in production rather than
+ * silently accepting all origins, which would expose the API to any website.
  */
+if (process.env.NODE_ENV === 'production' && !process.env.CLIENT_URL) {
+  console.error('ERROR: CLIENT_URL must be set in production to restrict CORS.');
+  process.exit(1);
+}
 app.use(cors({
   origin: process.env.CLIENT_URL || '*',
+  methods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type'],
 }));
+
+/**
+ * Rate limiting — score submission is the most abuse-prone endpoint.
+ * 30 requests per 15 minutes is generous for legitimate gameplay
+ * but prevents trivial leaderboard flooding.
+ */
+const scoreLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max:      30,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  message: { error: 'Too many score submissions — please wait before trying again.' },
+});
+
+/** General API limiter — 300 requests per 15 minutes per IP. */
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max:      300,
+  standardHeaders: true,
+  legacyHeaders:   false,
+});
 
 // Parse incoming JSON bodies so req.body is populated in route handlers.
 app.use(express.json());
@@ -62,11 +90,14 @@ mongoose
 // ROUTES
 // =============================================================
 
+/** Apply general rate limiter to all API routes. */
+app.use('/api/', apiLimiter);
+
 /** Save/load game state endpoints (session-keyed, upserted per player). */
 app.use('/api/game', require('./routes/game'));
 
-/** High-score submission and leaderboard retrieval. */
-app.use('/api/scores', require('./routes/scores'));
+/** High-score submission and leaderboard retrieval. Score POST has tighter limit. */
+app.use('/api/scores', scoreLimiter, require('./routes/scores'));
 
 /**
  * Simple health-check endpoint.

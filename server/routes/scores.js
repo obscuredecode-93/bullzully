@@ -41,12 +41,25 @@ router.post('/', async (req, res) => {
     if (!playerName || score === undefined)
       return res.status(400).json({ error: 'playerName and score required' });
 
+    // Validate name — must be a non-empty string after trimming.
+    const safeName = String(playerName).trim().slice(0, 20);
+    if (!safeName)
+      return res.status(400).json({ error: 'playerName cannot be blank' });
+
+    // Validate score — must be a finite number in a plausible gameplay range.
+    const safeScore = Number(score);
+    if (!Number.isFinite(safeScore) || safeScore < 0 || safeScore > 9_999_999)
+      return res.status(400).json({ error: 'score must be a number between 0 and 9999999' });
+
+    // Validate zonesCompleted — 0–4 inclusive (4 zones in the game).
+    const safeZones = Number(zonesCompleted) || 0;
+    if (!Number.isInteger(safeZones) || safeZones < 0 || safeZones > 4)
+      return res.status(400).json({ error: 'zonesCompleted must be between 0 and 4' });
+
     const entry = await Score.create({
-      // Slice server-side as a second layer of defence even if the client slices too.
-      playerName:      String(playerName).slice(0, 20),
-      score,
-      zonesCompleted:  zonesCompleted  || 0,
-      // !! coerces truthy/falsy values to a proper boolean for the schema.
+      playerName:      safeName,
+      score:           safeScore,
+      zonesCompleted:  safeZones,
       killedFinalBoss: !!killedFinalBoss,
     });
     res.json({ success: true, entry });

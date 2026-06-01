@@ -174,6 +174,15 @@ export default class GameScene extends Phaser.Scene {
     this.playerProjectiles = this.physics.add.group();
     this.enemyProjectiles  = this.physics.add.group();
 
+    // Pre-allocated pool for BrainrotSpreader particles.
+    // Reusing inactive sprites avoids per-shot GC pressure from physics.add.image().
+    // maxSize=60 supports 20 simultaneous spreaders firing 3-shot bursts.
+    this.brainrotPool = this.physics.add.group({
+      defaultKey:     'brainrot_particle',
+      maxSize:        60,
+      runChildUpdate: false,
+    });
+
     // ── Input (initialised FIRST to guarantee availability in update) ─────────
     this.cursors = this.input.keyboard.createCursorKeys();
     this.keys    = this.input.keyboard.addKeys({
@@ -519,6 +528,9 @@ export default class GameScene extends Phaser.Scene {
     this.pickups.clear(true, true);
     this.playerProjectiles.clear(true, true);
     this.enemyProjectiles.clear(true, true);
+    // Recycle pool particles back to inactive rather than destroying them,
+    // so the pool objects are reused in the next room.
+    this.brainrotPool?.getChildren().forEach(p => { p.setActive(false).setVisible(false); });
 
     this._removeBossColliders();
     if (this.boss?.active) this.boss.destroy();

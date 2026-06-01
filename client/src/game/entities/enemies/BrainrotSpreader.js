@@ -135,31 +135,39 @@ export default class BrainrotSpreader extends Phaser.Physics.Arcade.Sprite {
     const count = Phaser.Math.Between(1, 3);
 
     for (let i = 0; i < count; i++) {
-      // Direct angle from enemy to player.
-      const angle = Phaser.Math.Angle.Between(this.x, this.y, player.x, player.y);
-
-      // Angular spread: centre particle is dead-on, flanking particles offset by ±0.15 rad (~8.6°).
-      // When count = 1, spread = 0 (single accurate shot).
+      const angle  = Phaser.Math.Angle.Between(this.x, this.y, player.x, player.y);
       const spread = (i - Math.floor(count / 2)) * 0.15;
 
-      const proj = this.scene.physics.add.image(this.x, this.y - 10, 'brainrot_particle');
-      proj.setDepth(6);
-      proj.body.setAllowGravity(false); // Projectile must travel in a straight line.
+      // ── Object pool — reuse an inactive particle instead of creating a new one.
+      //    physics.add.image() allocates a new physics body every call, generating
+      //    garbage that the GC must collect mid-frame causing hitches.
+      //    brainrotPool.get() returns an existing inactive sprite or creates one up
+      //    to the pool's maxSize limit; if the pool is exhausted the burst is silently
+      //    skipped for that particle (rare — only at max simultaneous spreader count).
+      const proj = this.scene.brainrotPool.get(this.x, this.y - 10, 'brainrot_particle');
+      if (!proj) continue; // Pool exhausted — skip this particle.
+
+      proj.setActive(true).setVisible(true).setDepth(6);
+      proj.body.reset(this.x, this.y - 10);
+      proj.body.setAllowGravity(false);
       proj.setData('damage', this.rangedDamage);
       proj.setData('isEnemyProjectile', true);
 
-      // Add slight speed randomness (160–220 px/s) so burst particles have slightly
-      // different travel times, making them harder to dodge all at once.
       const speed = 160 + Math.random() * 60;
       proj.setVelocity(
         Math.cos(angle + spread) * speed,
         Math.sin(angle + spread) * speed
       );
 
-      // Auto-destroy after 2.5s to prevent particles persisting off-screen.
-      this.scene.time.delayedCall(2500, () => { if (proj.active) proj.destroy(); });
+      // Return to pool after 2.5s instead of destroying — preserves the object for reuse.
+      this.scene.time.delayedCall(2500, () => {
+        if (proj.active) {
+          proj.setActive(false).setVisible(false);
+          proj.setVelocity(0, 0);
+        }
+      });
 
-      // Register with the physics group so GameScene's collider detects player hits.
+      // Add to the enemyProjectiles group so GameScene's overlap collider fires.
       this.scene.enemyProjectiles.add(proj);
     }
   }
