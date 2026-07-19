@@ -229,12 +229,13 @@ export default class MenuScene extends Phaser.Scene {
       }
       const save = await resp.json();
       this.scene.start('GameScene', {
-        zoneIndex:   save.currentZone || 0,
-        currentRoom: save.currentRoom || 0,
-        lives:       save.lives       ?? 3,
-        score:       save.score       || 0,
-        health:      save.health      || 100,
-        ammo:        save.ammo        || 10,
+        zoneIndex:      save.currentZone    || 0,
+        currentRoom:    save.currentRoom    || 0,
+        lives:          save.lives          ?? 3,
+        score:          save.score          || 0,
+        health:         save.health         || 100,
+        ammo:           save.ammo           || 10,
+        zonesCompleted: save.zonesCompleted || 0,
         sessionId,
       });
     } catch {

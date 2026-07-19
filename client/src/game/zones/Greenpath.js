@@ -72,8 +72,8 @@ export const Greenpath = {
    */
   enemyTypes: ['PookieSigma', 'PookieSigma', 'PookieSigma', 'ZullbullyKnight'],
 
-  /** Min/max enemies per room; ProceduralGen picks a random value in this range. */
-  enemiesPerRoom: { min: 3, max: 5 },
+  /** Min/max enemies per room. Increased to 4–7 so elevated platforms reliably get 2+ enemies. */
+  enemiesPerRoom: { min: 4, max: 7 },
 
   /**
    * Hand-crafted room templates. ProceduralGen shuffles these and selects
@@ -88,36 +88,59 @@ export const Greenpath = {
       id: 'gp_1', // Gentle staircase — good for learning the jump arc.
       platforms: [
         { x: 0,    y: 448, w: 1920, h: 32 }, // Full-width ground.
-        { x: 280,  y: 360, w: 128,  h: 16 },
-        { x: 560,  y: 300, w: 160,  h: 16 },
-        { x: 860,  y: 340, w: 120,  h: 16 },
-        { x: 1100, y: 280, w: 200,  h: 16 },
-        { x: 1450, y: 320, w: 140,  h: 16 },
-        { x: 1700, y: 360, w: 120,  h: 16 },
+        { x: 280,  y: 360, w: 128,  h: 16 }, // patrolLeft=296  patrolRight=392
+        { x: 560,  y: 300, w: 160,  h: 16 }, // patrolLeft=576  patrolRight=704
+        { x: 860,  y: 340, w: 120,  h: 16 }, // patrolLeft=876  patrolRight=964
+        { x: 1100, y: 280, w: 200,  h: 16 }, // patrolLeft=1116 patrolRight=1284
+        { x: 1450, y: 320, w: 140,  h: 16 }, // patrolLeft=1466 patrolRight=1574
+        { x: 1700, y: 360, w: 120,  h: 16 }, // patrolLeft=1716 patrolRight=1804
       ],
-      // y=410 places enemies just above the ground (448 - 32 height / 2 ≈ 416, nudged up).
+      // Elevated spawns sit ON platform tops (spawn.y = platform.y - 16 so gravity
+      // drops them the remaining few px onto the surface).  patrolLeft/patrolRight
+      // are the platform edges minus a 16px safety margin so enemies turn around
+      // before stepping off.  Wide platforms (w ≥ 140) get two spawn positions.
       enemyZones: [
-        { x: 300,  y: 410 }, { x: 700,  y: 410 }, { x: 1000, y: 410 },
-        { x: 1300, y: 410 }, { x: 1600, y: 410 },
+        { x: 300,  y: 410 },                                       // ground
+        { x: 330,  y: 344, patrolLeft: 296,  patrolRight: 392  },  // plat 280/128
+        { x: 370,  y: 344, patrolLeft: 296,  patrolRight: 392  },  // plat 280/128 (2nd)
+        { x: 700,  y: 410 },                                       // ground
+        { x: 610,  y: 284, patrolLeft: 576,  patrolRight: 704  },  // plat 560/160
+        { x: 660,  y: 284, patrolLeft: 576,  patrolRight: 704  },  // plat 560/160 (2nd)
+        { x: 1000, y: 410 },                                       // ground
+        { x: 920,  y: 324, patrolLeft: 876,  patrolRight: 964  },  // plat 860/120
+        { x: 1150, y: 264, patrolLeft: 1116, patrolRight: 1284 },  // plat 1100/200
+        { x: 1210, y: 264, patrolLeft: 1116, patrolRight: 1284 },  // plat 1100/200 (2nd)
+        { x: 1490, y: 304, patrolLeft: 1466, patrolRight: 1574 },  // plat 1450/140
+        { x: 1740, y: 344, patrolLeft: 1716, patrolRight: 1804 },  // plat 1700/120
       ],
-      // Pickups placed on top of mid-height platforms to reward platforming.
       pickupZones: [{ x: 580, y: 270 }, { x: 1120, y: 250 }],
     },
     {
       id: 'gp_2', // Ascending platforms, good rhythm.
       platforms: [
         { x: 0,    y: 448, w: 1920, h: 32 },
-        { x: 200,  y: 340, w: 96,   h: 16 },
-        { x: 420,  y: 280, w: 128,  h: 16 },
-        { x: 680,  y: 220, w: 96,   h: 16 },
-        { x: 900,  y: 300, w: 160,  h: 16 },
-        { x: 1150, y: 360, w: 80,   h: 16 },
-        { x: 1350, y: 280, w: 200,  h: 16 },
-        { x: 1650, y: 340, w: 160,  h: 16 },
+        { x: 200,  y: 340, w: 96,   h: 16 }, // patrolLeft=216  patrolRight=280
+        { x: 420,  y: 280, w: 128,  h: 16 }, // patrolLeft=436  patrolRight=532
+        { x: 680,  y: 220, w: 96,   h: 16 }, // patrolLeft=696  patrolRight=760
+        { x: 900,  y: 300, w: 160,  h: 16 }, // patrolLeft=916  patrolRight=1044
+        { x: 1150, y: 360, w: 80,   h: 16 }, // patrolLeft=1166 patrolRight=1214
+        { x: 1350, y: 280, w: 200,  h: 16 }, // patrolLeft=1366 patrolRight=1534
+        { x: 1650, y: 340, w: 160,  h: 16 }, // patrolLeft=1666 patrolRight=1794
       ],
       enemyZones: [
-        { x: 250,  y: 410 }, { x: 600,  y: 410 }, { x: 950,  y: 410 },
-        { x: 1200, y: 410 }, { x: 1700, y: 410 },
+        { x: 250,  y: 410 },                                       // ground
+        { x: 248,  y: 324, patrolLeft: 216,  patrolRight: 280  },  // plat 200/96
+        { x: 460,  y: 264, patrolLeft: 436,  patrolRight: 532  },  // plat 420/128
+        { x: 500,  y: 264, patrolLeft: 436,  patrolRight: 532  },  // plat 420/128 (2nd)
+        { x: 718,  y: 204, patrolLeft: 696,  patrolRight: 760  },  // plat 680/96 — top
+        { x: 600,  y: 410 },                                       // ground
+        { x: 950,  y: 284, patrolLeft: 916,  patrolRight: 1044 },  // plat 900/160
+        { x: 1000, y: 284, patrolLeft: 916,  patrolRight: 1044 },  // plat 900/160 (2nd)
+        { x: 1190, y: 344, patrolLeft: 1166, patrolRight: 1214 },  // plat 1150/80
+        { x: 1420, y: 264, patrolLeft: 1366, patrolRight: 1534 },  // plat 1350/200
+        { x: 1480, y: 264, patrolLeft: 1366, patrolRight: 1534 },  // plat 1350/200 (2nd)
+        { x: 1700, y: 324, patrolLeft: 1666, patrolRight: 1794 },  // plat 1650/160
+        { x: 1750, y: 324, patrolLeft: 1666, patrolRight: 1794 },  // plat 1650/160 (2nd)
       ],
       pickupZones: [{ x: 700, y: 190 }, { x: 1370, y: 250 }],
     },
@@ -125,16 +148,27 @@ export const Greenpath = {
       id: 'gp_3', // Wide platforms, easier navigation.
       platforms: [
         { x: 0,    y: 448, w: 1920, h: 32 },
-        { x: 160,  y: 380, w: 200,  h: 16 },
-        { x: 500,  y: 320, w: 256,  h: 16 },
-        { x: 850,  y: 260, w: 128,  h: 16 },
-        { x: 1080, y: 320, w: 160,  h: 16 },
-        { x: 1360, y: 380, w: 96,   h: 16 },
-        { x: 1580, y: 300, w: 224,  h: 16 },
+        { x: 160,  y: 380, w: 200,  h: 16 }, // patrolLeft=176  patrolRight=344
+        { x: 500,  y: 320, w: 256,  h: 16 }, // patrolLeft=516  patrolRight=740
+        { x: 850,  y: 260, w: 128,  h: 16 }, // patrolLeft=866  patrolRight=962
+        { x: 1080, y: 320, w: 160,  h: 16 }, // patrolLeft=1096 patrolRight=1224
+        { x: 1360, y: 380, w: 96,   h: 16 }, // patrolLeft=1376 patrolRight=1440
+        { x: 1580, y: 300, w: 224,  h: 16 }, // patrolLeft=1596 patrolRight=1788
       ],
       enemyZones: [
-        { x: 200,  y: 410 }, { x: 650,  y: 410 }, { x: 1100, y: 410 },
-        { x: 1450, y: 410 }, { x: 1750, y: 410 },
+        { x: 200,  y: 410 },                                       // ground
+        { x: 230,  y: 364, patrolLeft: 176,  patrolRight: 344  },  // plat 160/200
+        { x: 290,  y: 364, patrolLeft: 176,  patrolRight: 344  },  // plat 160/200 (2nd)
+        { x: 650,  y: 410 },                                       // ground
+        { x: 580,  y: 304, patrolLeft: 516,  patrolRight: 740  },  // plat 500/256
+        { x: 660,  y: 304, patrolLeft: 516,  patrolRight: 740  },  // plat 500/256 (2nd)
+        { x: 914,  y: 244, patrolLeft: 866,  patrolRight: 962  },  // plat 850/128 — high
+        { x: 1100, y: 410 },                                       // ground
+        { x: 1130, y: 304, patrolLeft: 1096, patrolRight: 1224 },  // plat 1080/160
+        { x: 1180, y: 304, patrolLeft: 1096, patrolRight: 1224 },  // plat 1080/160 (2nd)
+        { x: 1408, y: 364, patrolLeft: 1376, patrolRight: 1440 },  // plat 1360/96
+        { x: 1650, y: 284, patrolLeft: 1596, patrolRight: 1788 },  // plat 1580/224
+        { x: 1720, y: 284, patrolLeft: 1596, patrolRight: 1788 },  // plat 1580/224 (2nd)
       ],
       pickupZones: [{ x: 870, y: 230 }, { x: 1600, y: 270 }],
     },
@@ -142,19 +176,28 @@ export const Greenpath = {
       id: 'gp_4', // Three ground segments with gaps — introduces pit hazards.
       platforms: [
         { x: 0,    y: 448, w: 640,  h: 32 }, // Left ground segment.
-        { x: 700,  y: 448, w: 560,  h: 32 }, // Centre segment (gap left of it).
-        { x: 1350, y: 448, w: 570,  h: 32 }, // Right segment (gap left of it).
-        // Floating bridges over the gaps.
-        { x: 320,  y: 350, w: 160,  h: 16 },
-        { x: 600,  y: 280, w: 128,  h: 16 },
-        { x: 900,  y: 330, w: 160,  h: 16 },
-        { x: 1200, y: 270, w: 128,  h: 16 },
-        { x: 1500, y: 340, w: 160,  h: 16 },
-        { x: 1750, y: 390, w: 80,   h: 16 },
+        { x: 700,  y: 448, w: 560,  h: 32 }, // Centre segment.
+        { x: 1350, y: 448, w: 570,  h: 32 }, // Right segment.
+        { x: 320,  y: 350, w: 160,  h: 16 }, // patrolLeft=336  patrolRight=464
+        { x: 600,  y: 280, w: 128,  h: 16 }, // patrolLeft=616  patrolRight=712
+        { x: 900,  y: 330, w: 160,  h: 16 }, // patrolLeft=916  patrolRight=1044
+        { x: 1200, y: 270, w: 128,  h: 16 }, // patrolLeft=1216 patrolRight=1312
+        { x: 1500, y: 340, w: 160,  h: 16 }, // patrolLeft=1516 patrolRight=1644
+        { x: 1750, y: 390, w: 80,   h: 16 }, // patrolLeft=1766 patrolRight=1814
       ],
       enemyZones: [
-        { x: 200,  y: 410 }, { x: 500,  y: 310 }, { x: 900,  y: 410 },
-        { x: 1220, y: 240 }, { x: 1650, y: 410 },
+        { x: 200,  y: 410 },                                       // left ground
+        { x: 380,  y: 334, patrolLeft: 336,  patrolRight: 464  },  // bridge 320/160
+        { x: 420,  y: 334, patrolLeft: 336,  patrolRight: 464  },  // bridge 320/160 (2nd)
+        { x: 650,  y: 264, patrolLeft: 616,  patrolRight: 712  },  // bridge 600/128
+        { x: 900,  y: 410 },                                       // centre ground
+        { x: 950,  y: 314, patrolLeft: 916,  patrolRight: 1044 },  // bridge 900/160
+        { x: 1000, y: 314, patrolLeft: 916,  patrolRight: 1044 },  // bridge 900/160 (2nd)
+        { x: 1258, y: 254, patrolLeft: 1216, patrolRight: 1312 },  // bridge 1200/128
+        { x: 1500, y: 410 },                                       // right ground
+        { x: 1560, y: 324, patrolLeft: 1516, patrolRight: 1644 },  // bridge 1500/160
+        { x: 1610, y: 324, patrolLeft: 1516, patrolRight: 1644 },  // bridge 1500/160 (2nd)
+        { x: 1790, y: 374, patrolLeft: 1766, patrolRight: 1814 },  // bridge 1750/80
       ],
       pickupZones: [{ x: 620, y: 250 }, { x: 1220, y: 240 }],
     },

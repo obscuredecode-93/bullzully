@@ -92,6 +92,13 @@ export const MELEE_DURATION_MS  = 220;
 /** Horizontal speed of player bullets in px/s. */
 export const PROJECTILE_SPEED   = 420;
 
+/**
+ * Damage taken when falling into a ground gap. The player is then returned to
+ * their last safe footing rather than losing a whole life — pits punish but
+ * don't end a run on their own (unless the damage is lethal).
+ */
+export const PIT_FALL_DAMAGE    = 25;
+
 // ============================================================
 // API
 // ============================================================

@@ -27,6 +27,7 @@ import {
   PLAYER_SPEED, JUMP_VELOCITY, PLAYER_MAX_HEALTH,
   PLAYER_MAX_LIVES, PLAYER_MAX_AMMO, MELEE_DAMAGE,
   RANGED_DAMAGE, MELEE_DURATION_MS, PROJECTILE_SPEED,
+  PIT_FALL_DAMAGE,
 } from '../config';
 
 /**
@@ -59,6 +60,11 @@ export default class Player extends Phaser.Physics.Arcade.Sprite {
     this.invincible  = false;
     this.shielded    = false;
     this.sigmaMode   = false;
+
+    // ── Pit recovery ─────────────────────────────────────────────────────────
+    // Last position where the player stood on solid ground, updated every
+    // grounded frame. pitFall() teleports back here after fall damage.
+    this._lastSafePos = { x, y };
 
     // ── Cooldowns (ms, ticked at ~16ms/frame in update) ─────────────────────
     this.meleeCooldown     = 0;
@@ -124,6 +130,12 @@ export default class Player extends Phaser.Physics.Arcade.Sprite {
 
     if (!this.isAttacking) this._handleMovement(cursors, keys);
     this._handleActions(cursors, keys);
+
+    // Record safe footing every grounded frame — pitFall() returns here.
+    if (this.body.onFloor()) {
+      this._lastSafePos.x = this.x;
+      this._lastSafePos.y = this.y;
+    }
 
     // Pin the BULLZ label directly above the player so it moves with them.
     if (this._bullzText?.active) this._bullzText.setPosition(this.x, this.y - 65);
@@ -499,6 +511,9 @@ export default class Player extends Phaser.Physics.Arcade.Sprite {
     this.setPosition(x, y);
     this.setAlpha(1);
     this.setVelocity(0, 0);
+    // Reset pit recovery to the respawn point — the old safe position may be
+    // far away or stale (e.g., recorded just before the death that led here).
+    this._lastSafePos = { x, y };
 
     // Seven blinks over 1400ms = two blinks per 400ms ≈ a visible, countable grace period.
     this.scene.tweens.add({ targets: this, alpha: 0.4, duration: 200, yoyo: true, repeat: 6 });
@@ -582,28 +597,51 @@ export default class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   // ============================================================
-  // FALL DEATH
+  // PIT FALL
   // ============================================================
 
   /**
-   * Instantly kills the player from a pit fall, bypassing the damage cooldown.
+   * Handles falling into a ground gap: fixed fall damage, then return to the
+   * last safe footing (`_lastSafePos`, recorded every grounded frame).
    *
-   * Normal `takeDamage()` has an 800ms invincibility window that can prevent
-   * death if the player just took a hit before falling into a hole. This method
-   * overrides that window and forces death — falling into a pit is always fatal.
+   * Bypasses the 800ms damage cooldown, invincibility, and shield — falling
+   * isn't a hit that can be blocked, and a recent enemy hit must not make a
+   * pit fall free. If the damage is lethal, the normal death flow runs
+   * (`_die()` → respawn or game over) instead of teleporting back.
    *
    * Called by GameScene.update() when `player.y > ROOM_HEIGHT + 80`.
    */
-  fallDeath() {
+  pitFall() {
     if (this.isDead) return;
-    // Override invincibility — pit falls must always kill.
-    this.damageCooldown = 0;
-    this.invincible     = false;
-    this.health         = 0;
-    this.scene.events.emit('health-changed', 0);
-    // Red flash so the player sees the death rather than just teleporting.
+
+    this.health -= PIT_FALL_DAMAGE;
+    this.scene.events.emit('health-changed', this.health);
+
+    if (this.health <= 0) {
+      // Red flash so the player sees the death rather than just vanishing.
+      this.setTint(0xff0000);
+      this._die();
+      return;
+    }
+
+    // Return to the last grounded position, nudged up so the body settles
+    // onto the tiles instead of spawning intersecting them.
+    this.setPosition(this._lastSafePos.x, this._lastSafePos.y - 4);
+    this.setVelocity(0, 0);
+
+    // Brief mercy window + blink so an enemy at the recovery spot can't
+    // combo the fall damage instantly.
+    this.damageCooldown = 1000;
     this.setTint(0xff0000);
-    this._die();
+    this.scene.time.delayedCall(150, () => { if (this.active) this.clearTint(); });
+    this.scene.tweens.add({ targets: this, alpha: 0.3, duration: 100, yoyo: true, repeat: 4 });
+
+    const txt = this.scene.add.text(this.x, this.y - 40, `-${PIT_FALL_DAMAGE} HP`, {
+      fontSize: '8px', color: '#ff4444', fontFamily: "'Press Start 2P'",
+      stroke: '#000', strokeThickness: 2,
+    }).setDepth(20).setOrigin(0.5);
+    this.scene.tweens.add({ targets: txt, y: txt.y - 30, alpha: 0, duration: 900,
+      onComplete: () => txt.destroy() });
   }
 
   // ============================================================

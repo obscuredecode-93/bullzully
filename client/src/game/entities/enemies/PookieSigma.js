@@ -52,16 +52,18 @@ export default class PookieSigma extends Phaser.Physics.Arcade.Sprite {
     this.attackCooldownMax = 900; // 900ms between hits — fast but not overwhelming.
 
     // ── Patrol state ─────────────────────────────────────────────────────────
-    this.direction   = 1;    // 1 = right, -1 = left.
-    this.patrolTimer = 0;    // Countdown in ms; reverses direction at 0.
+    this.direction = 1; // 1 = right, -1 = left.
+
+    // Patrol bounds — overwritten by GameScene._spawnEnemies() to platform edges
+    // so the enemy never walks off the end of a floating platform.
+    // Default ±80px around spawn keeps ground enemies from wandering too far.
+    this.patrolLeft  = x - 80;
+    this.patrolRight = x + 80;
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
     this.dead  = false;
     this.score = 100; // Added to player score via the 'enemy-killed' event.
 
-    // NOTE: setGravityY(0) uses additional gravity on top of world gravity.
-    // Setting it to 0 means PookieSigma is affected by world gravity normally.
-    // (We don't want it to fly, unlike DiscordGhoster which disables gravity entirely.)
     this.body.setGravityY(0);
     this.body.setSize(20, 28);   // Hitbox smaller than sprite to feel fair.
     this.body.setOffset(2, 2);
@@ -82,10 +84,8 @@ export default class PookieSigma extends Phaser.Physics.Arcade.Sprite {
    * @param {number} time - Phaser's elapsed time in ms (unused here; available for future use).
    */
   update(player, time) {
-    // Dead enemies must not update — their sprite is destroyed shortly after death.
     if (this.dead || !this.active) return;
 
-    // Tick the attack cooldown every frame (~16ms per tick at 60fps).
     this.attackCooldown = Math.max(0, this.attackCooldown - 16);
     this._updateHPBar();
 
@@ -93,26 +93,44 @@ export default class PookieSigma extends Phaser.Physics.Arcade.Sprite {
 
     if (dist < this.chaseRange) {
       // ── CHASE / ATTACK state ────────────────────────────────────────────
+      // Only chase horizontally if the player is on the same platform tier.
+      // Clamp horizontal movement to patrol bounds so the enemy can't chase
+      // the player off a platform edge (which would trigger pit-fall death).
       const dir = player.x < this.x ? -1 : 1;
       this.direction = dir;
-      this.setVelocityX(this.speed * dir);
+
+      // Direct position-vs-bound check, same as patrol mode below. (This used
+      // to project `x + speed` ahead, but speed is px/SECOND — a full second
+      // of lookahead — so the chase froze ~70px before every patrol bound,
+      // which on narrow platforms meant freezing almost immediately.)
+      const atBound = (dir < 0 && this.x <= this.patrolLeft) ||
+                      (dir > 0 && this.x >= this.patrolRight);
+      if (atBound) {
+        // Player is beyond the patrol edge — hold position and face them, don't leap.
+        this.setVelocityX(0);
+      } else {
+        this.setVelocityX(this.speed * dir);
+      }
 
       if (dist < this.attackRange && this.attackCooldown <= 0) {
         this._meleeAttack(player);
       }
     } else {
       // ── PATROL state ─────────────────────────────────────────────────────
-      this.patrolTimer -= 16;
-      if (this.patrolTimer <= 0) {
-        // Reverse direction and reset the timer to a random interval.
-        this.direction  *= -1;
-        this.patrolTimer = Phaser.Math.Between(1500, 3000);
+      // Reverse at patrol-bound edges OR when mid-air (edge of platform reached).
+      const atRightEdge = this.x >= this.patrolRight;
+      const atLeftEdge  = this.x <= this.patrolLeft;
+      const airborne    = !this.body.blocked.down && !this.body.onFloor();
+
+      if ((this.direction > 0 && atRightEdge) || (this.direction < 0 && atLeftEdge) || airborne) {
+        this.direction *= -1;
+        // Nudge back inside bounds immediately so the next frame doesn't re-trigger.
+        this.x = Phaser.Math.Clamp(this.x, this.patrolLeft, this.patrolRight);
       }
-      // Move at 40% speed while patrolling.
-      this.setVelocityX(this.speed * 0.4 * this.direction);
+
+      this.setVelocityX(this.speed * 0.45 * this.direction);
     }
 
-    // Flip the sprite to face the direction of movement.
     this.setFlipX(this.direction < 0);
   }
 

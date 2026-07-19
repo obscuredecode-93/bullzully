@@ -65,6 +65,11 @@ export default class ZullbullyKnight extends Phaser.Physics.Arcade.Sprite {
     this.dead       = false;
     this.score      = 200; // Highest score among regular enemies — reflects the effort to kill.
 
+    // Patrol bounds — set by GameScene._spawnEnemies() to platform edges so the
+    // knight stays on its platform and doesn't charge into a pit.
+    this.patrolLeft  = x - 80;
+    this.patrolRight = x + 80;
+
     this.body.setSize(24, 34);
     this.setDepth(5);
 
@@ -106,13 +111,23 @@ export default class ZullbullyKnight extends Phaser.Physics.Arcade.Sprite {
       // ── CHASE / ATTACK ───────────────────────────────────────────────────
       const dir = player.x < this.x ? -1 : 1;
       this.direction = dir;
-      this.setVelocityX(this.speed * dir);
+
+      // Hold at patrol bounds so the knight doesn't walk off a platform while
+      // pursuing the player. Direct position check, same as patrol mode below
+      // (a projected `x + speed` lookahead here was the chase-freeze bug —
+      // speed is px/second, so it stopped the chase ~45px before the bound).
+      const atBound = (dir < 0 && this.x <= this.patrolLeft) ||
+                      (dir > 0 && this.x >= this.patrolRight);
+      if (atBound) {
+        this.setVelocityX(0);
+      } else {
+        this.setVelocityX(this.speed * dir);
+      }
 
       if (dist < this.attackRange && this.attackCooldown <= 0) {
         player.takeDamage(this.damage);
         this.attackCooldown = this.attackCooldownMax;
 
-        // Shockwave ring at hit location — signals that this was a heavy hit.
         const wave = this.scene.add.image(this.x, this.y, 'shield_hit').setDepth(14);
         this.scene.tweens.add({
           targets: wave, alpha: 0, scale: 2, duration: 300,
@@ -121,6 +136,15 @@ export default class ZullbullyKnight extends Phaser.Physics.Arcade.Sprite {
       }
     } else {
       // ── PATROL ───────────────────────────────────────────────────────────
+      const atRightEdge = this.x >= this.patrolRight;
+      const atLeftEdge  = this.x <= this.patrolLeft;
+      const airborne    = !this.body.blocked.down && !this.body.onFloor();
+
+      if ((this.direction > 0 && atRightEdge) || (this.direction < 0 && atLeftEdge) || airborne) {
+        this.direction *= -1;
+        this.x = Phaser.Math.Clamp(this.x, this.patrolLeft, this.patrolRight);
+      }
+
       this.setVelocityX(this.speed * 0.3 * this.direction);
     }
 
@@ -132,11 +156,17 @@ export default class ZullbullyKnight extends Phaser.Physics.Arcade.Sprite {
   // ============================================================
 
   /**
-   * Initiates the charge dash toward the player's current position.
+   * Initiates the charge: a 280ms wind-up telegraph, then the dash.
    *
-   * NOTE: The tween animates `this.x` directly rather than using setVelocityX.
-   * This bypasses Phaser's velocity-drag system, giving a sharp acceleration
-   * that feels heavier than a velocity-based push.
+   * The wind-up (stop, face the player, orange flash, crouch-squash) exists
+   * because the dash destination is clamped to patrol bounds — often ≤80px on
+   * ground knights — and an unannounced short lunge reads as a glitchy "snap"
+   * rather than an attack. The telegraph makes it a dodgeable, readable move.
+   * Direction locks at wind-up start so sidestepping behind the knight works.
+   *
+   * NOTE: The dash tween animates `this.x` directly rather than using
+   * setVelocityX. This bypasses Phaser's velocity-drag system, giving a sharp
+   * acceleration that feels heavier than a velocity-based push.
    *
    * A polling timer checks for player collision during the 400ms dash window
    * because the overlap system doesn't reliably catch fast-moving tweened objects.
@@ -144,35 +174,57 @@ export default class ZullbullyKnight extends Phaser.Physics.Arcade.Sprite {
    * @param {import('../Player').default} player - Target for the charge direction.
    */
   _startCharge(player) {
-    this.isCharging    = true;
+    this.isCharging     = true; // Also freezes normal movement during the wind-up.
     this.chargeCooldown = this.chargeCooldownMax;
-    // Charge TOWARD the player (opposite of retreat direction).
+    // Charge TOWARD the player; locked now, before the wind-up.
     const dir = player.x < this.x ? -1 : 1;
 
-    // Tween `x` by 300px over 400ms — fast enough to be dangerous, slow enough to dodge.
+    // ── Wind-up telegraph ────────────────────────────────────────────────────
+    this.setVelocityX(0);
+    this.setFlipX(dir < 0);
+    this.setTint(0xffaa00);
+    // Crouch-squash: wider and lower, then back — a classic anticipation pose.
     this.scene.tweens.add({
-      targets:  this,
-      x:        this.x + dir * 300,
-      duration: 400,
-      ease:     'Power2',
-      onComplete: () => { this.isCharging = false; },
+      targets: this, scaleX: 1.15, scaleY: 0.88,
+      duration: 140, yoyo: true,
     });
 
-    // Poll for player proximity during the dash (every 50ms × 8 repeats = 400ms window).
-    this.scene.time.addEvent({
-      delay:  50,
-      repeat: 7,
-      callback: () => {
-        if (!this.active || !this.scene.player?.active) return;
-        const d = Phaser.Math.Distance.Between(
-          this.x, this.y,
-          this.scene.player.x, this.scene.player.y
-        );
-        // If within 50px of the player during the charge, deal 80% of normal damage.
-        if (d < 50) {
-          this.scene.player.takeDamage(this.damage * 0.8);
-        }
-      },
+    this.scene.time.delayedCall(280, () => {
+      if (!this.active || this.dead) { this.isCharging = false; return; }
+      this.clearTint();
+      this.setScale(1);
+
+      // ── Dash ───────────────────────────────────────────────────────────────
+      // Tween `x` by up to 300px over 400ms — fast enough to be dangerous, slow
+      // enough to dodge. The destination is clamped to the patrol bounds: they
+      // exist to keep the knight on its platform (and out of pits), and ending a
+      // charge beyond them would strand it where the chase bound-check holds it
+      // at zero velocity until the player leaves chase range.
+      const destX = Phaser.Math.Clamp(this.x + dir * 300, this.patrolLeft, this.patrolRight);
+      this.scene.tweens.add({
+        targets:  this,
+        x:        destX,
+        duration: 400,
+        ease:     'Power2',
+        onComplete: () => { this.isCharging = false; },
+      });
+
+      // Poll for player proximity during the dash (every 50ms × 8 repeats = 400ms window).
+      this.scene.time.addEvent({
+        delay:  50,
+        repeat: 7,
+        callback: () => {
+          if (!this.active || !this.scene.player?.active) return;
+          const d = Phaser.Math.Distance.Between(
+            this.x, this.y,
+            this.scene.player.x, this.scene.player.y
+          );
+          // If within 50px of the player during the charge, deal 80% of normal damage.
+          if (d < 50) {
+            this.scene.player.takeDamage(this.damage * 0.8);
+          }
+        },
+      });
     });
   }
 

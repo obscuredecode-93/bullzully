@@ -30,7 +30,10 @@
  * @module scenes/GameScene
  */
 
-import { ROOM_WIDTH, ROOM_HEIGHT, TILE_SIZE, PLAYER_MAX_LIVES, PLAYER_MAX_AMMO, API_BASE } from '../config';
+import {
+  ROOM_WIDTH, ROOM_HEIGHT, TILE_SIZE, PLAYER_MAX_LIVES, PLAYER_MAX_AMMO,
+  JUMP_VELOCITY, GRAVITY, PLAYER_SPEED, API_BASE,
+} from '../config';
 import { ProceduralGen } from '../systems/ProceduralGen';
 import Player from '../entities/Player';
 import PookieSigma from '../entities/enemies/PookieSigma';
@@ -49,6 +52,17 @@ const ZONES = [Greenpath, DiscordVoid, MagheibaDungeon, Canada];
 
 // Map from spawn type strings (stored in room data) to constructor classes.
 const ENEMY_CLASSES = { PookieSigma, DiscordGhoster, BrainrotSpreader, ZullbullyKnight };
+
+/**
+ * TEMPORARY DIAGNOSTIC — enemy-AI freeze investigation.
+ * Enable by loading the game with ?debugAI in the URL (http://localhost:5173/?debugAI).
+ * Logs the nearest enemy's state, velocity, distance-to-player, and patrol
+ * bounds every frame so the moment of "stopping" is visible in the console.
+ * Remove once the chase-freeze bug is confirmed and fixed.
+ */
+const DEBUG_ENEMY_AI =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).has('debugAI');
 
 // Maps pickup type strings to their texture keys.
 const PICKUP_TEXTURES = {
@@ -153,7 +167,10 @@ export default class GameScene extends Phaser.Scene {
    * valid input references even if the rest of setup fails partway through.
    */
   _buildScene() {
-    this.physics.world.setBounds(0, 0, ROOM_WIDTH, ROOM_HEIGHT);
+    // World bounds extend 160px below the visible room so bodies falling into
+    // ground gaps keep falling until the pit checks (y > ROOM_HEIGHT + 80)
+    // fire — nothing can come to rest on an invisible floor at the pit mouth.
+    this.physics.world.setBounds(0, 0, ROOM_WIDTH, ROOM_HEIGHT + 160);
     this.enemyClasses = ENEMY_CLASSES;
 
     // ── Zone + procedural generation ──────────────────────────────────────────
@@ -161,7 +178,13 @@ export default class GameScene extends Phaser.Scene {
     this.zoneConfig  = zoneConfig;
     // XOR-based seed: different zone means different layout even at the same timestamp.
     const seed = Date.now() ^ (this.currentZoneIndex * 0x9e3779b9);
-    this._rooms = new ProceduralGen(seed).generateZone(zoneConfig);
+    // Player physics constants feed the terrain carver: ground gaps are sized
+    // beyond the flat jump arc (platforms required) while every stepping-stone
+    // hop stays provably within it.
+    this._rooms = new ProceduralGen(seed, {
+      physics:   { jumpVelocity: JUMP_VELOCITY, gravity: GRAVITY, runSpeed: PLAYER_SPEED },
+      roomWidth: ROOM_WIDTH,
+    }).generateZone(zoneConfig);
 
     // Background with parallax scroll factor — moves at 20% of camera speed.
     this.add.image(400, 240, zoneConfig.bgTileKey).setScrollFactor(0.2).setDepth(-5);
@@ -255,21 +278,36 @@ export default class GameScene extends Phaser.Scene {
 
     this.player.update(this.cursors, this.keys, time);
 
-    // Pit fall detection: instantly kill the player if they drop below the room floor.
-    // fallDeath() bypasses the damage-cooldown invincibility window so it always fires.
+    // Pit fall detection: dropping below the room floor means the player fell
+    // through a ground gap (the only way down — world bounds don't stop bodies).
+    // pitFall() applies fall damage and returns them to their last safe footing,
+    // or runs the normal death flow if the damage is lethal.
     if (!this.player.isDead && this.player.y > ROOM_HEIGHT + 80) {
       this.cameras.main.shake(200, 0.015);
-      this.player.fallDeath();
+      this.player.pitFall();
     }
 
     // Enemy AI — each enemy drives its own state machine.
+    // Also detect pit falls: enemies that drop below the room floor can't be
+    // reached by the player and would block _checkRoomClear() forever.
     this.enemies.getChildren().forEach(e => {
-      if (e.active && e.update) e.update(this.player, time);
+      if (!e.active || e.dead) return;
+      if (e.y > ROOM_HEIGHT + 80) {
+        // Enemy fell into a pit — kill it instantly via takeDamage so die()
+        // runs cleanup (HP bar destroy, 'enemy-killed' emit) correctly.
+        if (e.takeDamage) e.takeDamage(99999);
+        return;
+      }
+      if (e.update) e.update(this.player, time);
     });
 
     if (this.boss?.active && this.boss.update) {
       this.boss.update(this.player, time);
     }
+
+    // TEMPORARY DIAGNOSTIC (see DEBUG_ENEMY_AI above): per-frame trace of the
+    // nearest enemy while approaching it.
+    if (DEBUG_ENEMY_AI) this._debugLogNearestEnemy();
 
     // Cull out-of-bounds projectiles — prevents accumulation on long rooms.
     // +32 buffer avoids premature destruction at the very edge.
@@ -284,6 +322,63 @@ export default class GameScene extends Phaser.Scene {
     if (!this._transitioning && this._roomCleared && this.player.x > ROOM_WIDTH - 80) {
       this._goToNextRoom();
     }
+  }
+
+  // ============================================================
+  // TEMPORARY DIAGNOSTIC
+  // ============================================================
+
+  /**
+   * TEMPORARY — logs the nearest enemy's AI snapshot every frame.
+   *
+   * Fields logged:
+   *  - state: derived from the same conditions the enemy AIs use
+   *    (patrol / chase / frozen / attack-range / charging)
+   *  - dist:  distance to player (chaseRange gates chase; attackRange gates hits)
+   *  - vx:    current body velocity (0 while "frozen" is the symptom)
+   *  - x + patrol[L,R]: the freeze happens when x ± speed crosses a patrol bound
+   *
+   * Remove together with DEBUG_ENEMY_AI once the diagnosis is confirmed.
+   */
+  _debugLogNearestEnemy() {
+    let nearest = null, nearestDist = Infinity;
+    this.enemies.getChildren().forEach(e => {
+      if (!e.active || e.dead) return;
+      const d = Phaser.Math.Distance.Between(e.x, e.y, this.player.x, this.player.y);
+      if (d < nearestDist) { nearestDist = d; nearest = e; }
+    });
+    if (!nearest) return;
+
+    const e = nearest;
+    const inChase = nearestDist < (e.chaseRange ?? Infinity);
+    // Mirrors the FIXED chase logic: direct position-vs-bound comparison.
+    // 'edge-hold' is now intended behavior (player is beyond the patrol edge);
+    // vx=0 in plain 'chase' state would indicate a regression.
+    const dir     = this.player.x < e.x ? -1 : 1;
+    const atBound = e.patrolLeft !== undefined &&
+      ((dir < 0 && e.x <= e.patrolLeft) || (dir > 0 && e.x >= e.patrolRight));
+
+    const state =
+      e.isCharging                        ? 'CHARGING' :
+      !inChase                            ? 'patrol'   :
+      nearestDist < (e.attackRange ?? 0)  ? 'ATTACK-RANGE' :
+      atBound                             ? 'edge-hold (at patrol bound)' :
+                                            'chase';
+
+    // Movement-source discriminator: dx is the ACTUAL per-frame x change;
+    // velocity alone should move ~vx/60 px/frame. |dx| far above that means
+    // something wrote position directly (tween/clamp), not physics velocity.
+    const dx = e._dbgPrevX === undefined ? 0 : e.x - e._dbgPrevX;
+    e._dbgPrevX = e.x;
+    const expected  = Math.abs(e.body.velocity.x) / 60;
+    const posWrite  = Math.abs(dx) > expected + 1.5 ? '  << POSITION-WRITE' : '';
+
+    console.log(
+      `[AI] ${e.constructor.name} state=${state} dist=${nearestDist.toFixed(0)} ` +
+      `vx=${e.body.velocity.x.toFixed(1)} x=${e.x.toFixed(0)} dx/frame=${dx.toFixed(2)} dir=${dir} ` +
+      `patrol=[${e.patrolLeft?.toFixed?.(0)},${e.patrolRight?.toFixed?.(0)}] ` +
+      `onFloor=${e.body.onFloor?.()}${posWrite}`
+    );
   }
 
   // ============================================================
@@ -307,6 +402,11 @@ export default class GameScene extends Phaser.Scene {
   _setupPermanentColliders() {
     // Player lands on platforms.
     this.physics.add.collider(this.player, this.platformGroup);
+
+    // Enemies land on and stay on platforms.
+    // Without this collider, enemies spawned on elevated platforms fall through
+    // them immediately — gravity is applied but there was no collision response.
+    this.physics.add.collider(this.enemies, this.platformGroup);
 
     // Player melee hits enemies — damage scaled by BULLZ multiplier.
     this.physics.add.overlap(
@@ -476,6 +576,12 @@ export default class GameScene extends Phaser.Scene {
 
     if (roomIndex > 0) {
       this.player.setPosition(80, ROOM_HEIGHT - 80);
+      // Pit recovery must never point back into the previous room's layout.
+      this.player._lastSafePos = { x: 80, y: ROOM_HEIGHT - 80 };
+      // Snap camera to the player's new position so the player is immediately
+      // visible after the transition fade — without this the camera lerps slowly
+      // from the previous room's right edge and the player is off-screen for ~0.5s.
+      this.cameras.main.centerOn(80, ROOM_HEIGHT - 80);
     }
   }
 
@@ -558,6 +664,13 @@ export default class GameScene extends Phaser.Scene {
       const EnemyClass = ENEMY_CLASSES[spawn.type];
       if (!EnemyClass) return;
       const enemy = new EnemyClass(this, spawn.x, spawn.y);
+
+      // Apply patrol bounds from spawn data (set by ProceduralGen from zone
+      // template's enemyZone patrolLeft/patrolRight fields). If absent the enemy
+      // constructor's default ±80px around spawn.x is used automatically.
+      if (spawn.patrolLeft  !== undefined) enemy.patrolLeft  = spawn.patrolLeft;
+      if (spawn.patrolRight !== undefined) enemy.patrolRight = spawn.patrolRight;
+
       // `true` = also add to scene display list (equivalent to scene.add.existing).
       this.enemies.add(enemy, true);
     });
@@ -649,11 +762,13 @@ export default class GameScene extends Phaser.Scene {
 
     this.events.on('boss-killed', ({ score, finalBoss, victoryText }) => {
       this.player.addScore(score);
-      this.zonesCompleted++;
       this._removeBossColliders();
 
       if (finalBoss) {
-        // Final boss (BullyMaguire) — save then transition to victory GameOverScene.
+        // Final boss only: increment here because _goToNextZone() is never called.
+        // Mid-boss: _goToNextZone() increments after the door exit, so skip here
+        // to avoid double-counting the zone completion.
+        this.zonesCompleted++;
         this._saveGame();
         this.time.delayedCall(3500, () => {
           if (victoryText?.active) victoryText.destroy();
@@ -722,6 +837,13 @@ export default class GameScene extends Phaser.Scene {
   /**
    * Switches the door to its open texture, starts a pulsing tween, and adds
    * an animated arrow to draw the player toward the exit.
+   *
+   * Two arrows are shown:
+   *  1. A world-space arrow next to the door (visible when scrolled right).
+   *  2. A screen-space arrow pinned to the right edge of the viewport (always
+   *     visible) — critical because the door is at x=1888, far off-screen when
+   *     the player is near x=80. Without this, players have no visual cue to
+   *     walk right after clearing enemies.
    */
   _openDoor() {
     if (!this._door || this._doorOpen) return;
@@ -732,11 +854,36 @@ export default class GameScene extends Phaser.Scene {
     // Pulsing alpha on the door — repeat: -1 = forever.
     this.tweens.add({ targets: this._door, alpha: 0.7, duration: 400, yoyo: true, repeat: -1 });
 
+    // World-space arrow next to the door.
     const arrow = this.add.text(ROOM_WIDTH - 32, 350, '→', {
       fontSize: '16px', color: '#ffcc00', fontFamily: "'Press Start 2P'",
     }).setOrigin(0.5).setDepth(15);
-    // Slide arrow left and right to guide the player's eye.
     this.tweens.add({ targets: arrow, x: arrow.x + 12, duration: 500, yoyo: true, repeat: -1 });
+
+    // Screen-space arrow pinned to the right viewport edge — always visible
+    // regardless of camera position so the player always knows to go right.
+    const screenArrow = this.add.text(
+      this.cameras.main.width - 20, this.cameras.main.height / 2,
+      '→\n→\n→', {
+        fontSize: '10px', color: '#ffcc00',
+        fontFamily: "'Press Start 2P'", stroke: '#000', strokeThickness: 3,
+        align: 'center',
+      }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(50);
+    this.tweens.add({ targets: screenArrow, alpha: 0.2, duration: 400, yoyo: true, repeat: -1 });
+
+    // Remove the screen arrow once the player passes x = ROOM_WIDTH - 400 so it
+    // doesn't overlap the door when they're already near the exit.
+    const clearHint = this.time.addEvent({
+      delay: 200, loop: true,
+      callback: () => {
+        if (!this.player?.active) return;
+        if (this.player.x > ROOM_WIDTH - 400) {
+          screenArrow.destroy();
+          clearHint.remove();
+        }
+      },
+    });
   }
 
   /**
@@ -964,13 +1111,14 @@ export default class GameScene extends Phaser.Scene {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({
-          sessionId:   this.sessionId,
-          currentZone: this.currentZoneIndex,
-          currentRoom: this.currentRoomIndex,
-          lives:       this.player.lives,
-          health:      this.player.health,
-          ammo:        this.player.ammo,
-          score:       this.player.score,
+          sessionId:      this.sessionId,
+          currentZone:    this.currentZoneIndex,
+          currentRoom:    this.currentRoomIndex,
+          lives:          this.player.lives,
+          health:         this.player.health,
+          ammo:           this.player.ammo,
+          score:          this.player.score,
+          zonesCompleted: this.zonesCompleted,
         }),
       });
     } catch { /* server offline — no save, game continues */ }

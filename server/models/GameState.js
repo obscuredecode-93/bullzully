@@ -51,6 +51,9 @@ const GameStateSchema = new mongoose.Schema(
 
     /** Running score total accumulated across all zones. */
     score:       { type: Number, default: 0 },
+
+    /** Number of full zones cleared — needed to display correctly on game-over screen. */
+    zonesCompleted: { type: Number, default: 0 },
   },
   /**
    * `timestamps: true` adds Mongoose-managed createdAt and updatedAt fields.
